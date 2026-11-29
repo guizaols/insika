@@ -147,7 +147,13 @@ else
 fi
 if [ -n "${INSIKA_CONFIG_DB}" ] && [ ! -f "${INSIKA_CONFIG_DB}" ]; then
   echo "[entrypoint] ${INSIKA_CONFIG_DB} absent — attempting restore from replica…"
-  litestream restore -if-replica-exists -config "${CONFIG}" "${INSIKA_CONFIG_DB}"
+  # Not fatal: a failed restore (e.g. S3 403 on the config path) once crash-looped
+  # prod. Without the file, prepare_db copies the config from the main DB, which
+  # may miss edits made after the split — so this is logged as an error.
+  if ! litestream restore -if-replica-exists -config "${CONFIG}" "${INSIKA_CONFIG_DB}"; then
+    echo "[entrypoint] ERROR: config restore failed — starting with the config copied from ${DB}" >&2
+    rm -f "${INSIKA_CONFIG_DB}" "${INSIKA_CONFIG_DB}-wal" "${INSIKA_CONFIG_DB}-shm"
+  fi
 fi
 
 prepare_db
