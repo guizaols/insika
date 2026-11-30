@@ -160,7 +160,13 @@ module Deploy
     # per-turn OutputFilter (stream redaction) injected into the Executor. Per-agent
     # `guardrails:` config auto-enables/disables each turn; the moderator resolves the
     # platform utility_model (SettingsStore, #18) as its fallback model.
-    GUARDRAILS = Insika::Safety::Factory.new(settings_store: SETTINGS_STORE, llm: LLM_CONTEXT)
+    # Metered: the moderator and output validator call the model on every turn, and
+    # unmetered they were ~half of DeepSeek's bill (2026-11-26..29) missing from Studio.
+    GUARDRAILS = Insika::Safety::Factory.new(
+      settings_store: SETTINGS_STORE,
+      llm: LLM_CONTEXT,
+      meter: ->(context) { Insika::Wiring::Graph.metered_llm(context, SPINE, "moderator", nil) }
+    )
 
     # Production edge: rate-limit per chat + token ceiling per
     # agent, both opt-in (Studio > Settings > Edge limits; per-agent overrides in

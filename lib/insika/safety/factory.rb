@@ -37,9 +37,13 @@ module Insika
       # process-wide RubyLLM constant. A guardrail asking on the global while the
       # turn asks on the graph's key is a leak with a false sense of isolation, so
       # this seam is part of and not a follow-up.
-      def initialize(settings_store: nil, llm: nil)
+      # `meter` (optional): ->(context) { context } that records each guard request
+      # (Wiring::Graph.metered_llm). It wraps the per-call copy, so a Studio key
+      # rotation still reaches it.
+      def initialize(settings_store: nil, llm: nil, meter: nil)
         @settings_store = settings_store
         @llm = llm
+        @meter = meter
       end
 
       # The single input-side Middleware for the global MiddlewareStack.
@@ -172,7 +176,8 @@ module Insika
         config = llm.config.dup
         config.request_timeout = REQUEST_TIMEOUT
         config.max_retries = MAX_RETRIES
-        RubyLLM::Context.new(config)
+        context = RubyLLM::Context.new(config)
+        @meter ? @meter.call(context) : context
       end
     end
   end
