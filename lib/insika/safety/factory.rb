@@ -160,8 +160,18 @@ module Insika
         # Executor's build_chat; assume_model_exists without a provider raises.
         lambda do |prompt|
           chat = llm.chat(model: model, provider: provider, assume_model_exists: !provider.nil?)
-          guard_timeout(chat).with_temperature(0).ask(prompt).content
+          without_reasoning(guard_timeout(chat)).with_temperature(0).ask(prompt).content
         end
+      end
+
+      # DeepSeek reasons by default: ~200-600 billed output tokens before a ~40-token
+      # JSON verdict, and seconds the input moderator adds before the reply. Off, the
+      # same verdicts came back on a replay of production messages.
+      def without_reasoning(chat)
+        return chat unless chat.respond_to?(:model) && chat.model.respond_to?(:provider) &&
+                           chat.model.provider.to_s == "deepseek"
+
+        chat.with_provider_options(thinking: { type: "disabled" })
       end
 
       # Read at call time: the provider keys on the shared config rotate under a

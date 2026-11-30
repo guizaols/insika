@@ -142,4 +142,25 @@ RSpec.describe Insika::Safety::Factory do
       expect(factory.send(:moderator_for, Insika::Safety::Config.from_hash({}))).to be_nil
     end
   end
+
+  describe "guard calls on DeepSeek" do
+    it "turn reasoning off in the request" do
+      require "ruby_llm"
+      RubyLLM.configure { |c| c.deepseek_api_key ||= "test" }
+      sent = nil
+      body = { "id" => "x", "model" => "deepseek-flash",
+               "choices" => [{ "index" => 0, "finish_reason" => "stop",
+                               "message" => { "role" => "assistant", "content" => '{"action":"allow"}' } }],
+               "usage" => { "prompt_tokens" => 10, "completion_tokens" => 5, "total_tokens" => 15 } }
+      stub_llm_http do |stub|
+        stub.post(%r{chat/completions\z}) do |env|
+          sent = JSON.parse(env.body)
+          [200, { "Content-Type" => "application/json" }, JSON.generate(body)]
+        end
+      end
+
+      described_class.new.send(:build_ask, "deepseek-flash", "deepseek").call("p")
+      expect(sent["thinking"]).to eq("type" => "disabled")
+    end
+  end
 end
