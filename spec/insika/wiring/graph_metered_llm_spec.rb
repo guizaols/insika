@@ -46,6 +46,26 @@ RSpec.describe "Insika::Wiring::Graph.metered_llm" do
     expect(row["completed_at"]).not_to be_nil
   end
 
+  it "records a guardrail moderator call, through the guard's short-timeout config copy" do
+    RubyLLM.configure { |c| c.deepseek_api_key ||= "test" }
+    body = { "id" => "x", "model" => "deepseek-flash",
+             "choices" => [{ "index" => 0, "finish_reason" => "stop",
+                             "message" => { "role" => "assistant", "content" => '{"action":"allow"}' } }],
+             "usage" => { "prompt_tokens" => 1000, "prompt_cache_hit_tokens" => 800,
+                          "prompt_cache_miss_tokens" => 200, "completion_tokens" => 10, "total_tokens" => 1010 } }
+    stub_llm_http do |stub|
+      stub.post(%r{chat/completions\z}) { [200, { "Content-Type" => "application/json" }, JSON.generate(body)] }
+    end
+    factory = Insika::Safety::Factory.new(
+      meter: ->(context) { Insika::Wiring::Graph.metered_llm(context, spine, "moderator", nil) }
+    )
+
+    factory.send(:build_ask, "deepseek-flash", "deepseek").call("p")
+    row = backend.entries(Insika::ModelMetricsStore::SCOPE, "").first.last
+    expect(row).to include("operation" => "moderator", "model" => "deepseek-flash", "input_tokens" => 200,
+      "cache_read_tokens" => 800, "output_tokens" => 10)
+  end
+
   it "leaves an llm without a config untouched" do
     fake = Object.new
     expect(Insika::Wiring::Graph.metered_llm(fake, spine, "distill", {})).to equal(fake)
