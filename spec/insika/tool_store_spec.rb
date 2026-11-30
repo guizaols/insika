@@ -108,4 +108,18 @@ RSpec.describe Insika::ToolStore do
       .to eq("params" => ["cep"])
   end
 
+  it "a write without halt_when keeps the stored one (a manifest import must not wipe it)" do
+    halt = { json_path: "tool_result.status", equals: ["OK"] }
+    store.write(def_attrs(halt_when: halt))
+    store.write(def_attrs(description: "from the manifest"))
+    expect(store.get_raw("cep")["halt_when"]).to include("json_path" => "tool_result.status", "equals" => ["OK"])
+    expect(store.get_raw("cep")["description"]).to eq("from the manifest")
+  end
+
+  it "a write with halt_when replaces the stored one" do
+    store.write(def_attrs(halt_when: { json_path: "status", equals: ["OK"] }))
+    store.write(def_attrs("halt_when" => { "json_path" => "status", "equals" => ["DONE"] }))
+    expect(store.get_raw("cep")["halt_when"]["equals"]).to eq(["DONE"])
+  end
+
 end

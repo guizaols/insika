@@ -56,6 +56,13 @@ module Insika
       raise Insika::ValidationError, "tool '#{name}' already exists" if create_only && existing
 
       final = definition.to_h
+      # halt_when is set on Insika, never in the generated tool manifest. A write
+      # that does not mention it keeps the stored one: a manifest import wiped it in
+      # prod and the model wrote again after the backend's own reply.
+      unless attrs.key?(:halt_when) || attrs.key?("halt_when")
+        stored_halt = existing&.dig("definition", "halt_when")
+        final["halt_when"] = stored_halt if stored_halt
+      end
       # A presentation tool makes no request — nothing to reconcile.
       if final["request"]
         final["request"]["headers"] = reconcile_secret_headers(
