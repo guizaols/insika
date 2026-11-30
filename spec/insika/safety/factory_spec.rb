@@ -8,6 +8,20 @@ RSpec.describe Insika::Safety::Factory do
     Insika::TurnState.new(task: nil, profile: prof, turn: 1, message: "oi")
   end
 
+  describe "#output_validator" do
+    it "skips the model call when output_moderator is off, and makes it when on" do
+      st = state("moderator" => "deepseek/deepseek-flash")
+      st.response_content = "Seu pedido foi enviado."
+      off = described_class.new(output_moderator: false)
+      expect(off).not_to receive(:ask_for)
+      off.output_validator.call(st)
+
+      on = described_class.new
+      expect(on).to receive(:ask_for).and_return(->(_) { '{"flagged": false}' })
+      on.output_validator.call(st)
+    end
+  end
+
   describe "#content_filter_factory" do
     it "builds a fresh OutputFilter when the agent has output guardrails on" do
       f = described_class.new.content_filter_factory
