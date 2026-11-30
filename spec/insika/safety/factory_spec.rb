@@ -114,6 +114,15 @@ RSpec.describe Insika::Safety::Factory do
       expect(factory.send(:moderator_for, config)).to be_a(Insika::Safety::Moderator)
     end
 
+    it "guard calls get a short timeout and one retry, not RubyLLM's 300s x 3" do
+      require "ruby_llm"
+      base = RubyLLM::Context.new(RubyLLM.config.dup)
+      llm = described_class.new(settings_store: settings).send(:guard_context, base)
+      expect(llm.config.request_timeout).to eq(described_class::REQUEST_TIMEOUT)
+      expect(llm.config.max_retries).to eq(described_class::MAX_RETRIES)
+      expect(base.config.request_timeout).not_to eq(described_class::REQUEST_TIMEOUT) # source untouched
+    end
+
     it "no moderator opt-in -> nil" do
       factory = described_class.new(settings_store: settings)
       expect(factory.send(:moderator_for, Insika::Safety::Config.from_hash({}))).to be_nil
