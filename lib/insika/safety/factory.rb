@@ -40,10 +40,14 @@ module Insika
       # `meter` (optional): ->(context) { context } that records each guard request
       # (Wiring::Graph.metered_llm). It wraps the per-call copy, so a Studio key
       # rotation still reaches it.
-      def initialize(settings_store: nil, llm: nil, meter: nil)
+      # `output_moderator` (default true): false skips the output validator's model
+      # call (its deterministic and grounding checks still run). It only audits a
+      # reply already sent, so off saves its cost without weakening what is blocked.
+      def initialize(settings_store: nil, llm: nil, meter: nil, output_moderator: true)
         @settings_store = settings_store
         @llm = llm
         @meter = meter
+        @output_moderator = output_moderator
       end
 
       # The single input-side Middleware for the global MiddlewareStack.
@@ -56,7 +60,7 @@ module Insika
       # it runs before the output gate (D9), so grounding is independent of the
       # guardrails opt-in.
       def output_validator
-        OutputValidator.new(ask_factory: ->(config) { ask_for(config) },
+        OutputValidator.new(ask_factory: ->(config) { @output_moderator ? ask_for(config) : nil },
                             grounding: GroundingValidator.new)
       end
 
