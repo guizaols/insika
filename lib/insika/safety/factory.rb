@@ -40,10 +40,14 @@ module Insika
       # `meter` (optional): ->(context) { context } that records each guard request
       # (Wiring::Graph.metered_llm). It wraps the per-call copy, so a Studio key
       # rotation still reaches it.
-      def initialize(settings_store: nil, llm: nil, meter: nil)
+      # `output_moderator` (default true): false skips the output validator's model
+      # call (its deterministic and grounding checks still run). It only audits a
+      # reply already sent, so off saves its cost without weakening what is blocked.
+      def initialize(settings_store: nil, llm: nil, meter: nil, output_moderator: true)
         @settings_store = settings_store
         @llm = llm
         @meter = meter
+        @output_moderator = output_moderator
       end
 
       # The single input-side Middleware for the global MiddlewareStack.
@@ -56,7 +60,7 @@ module Insika
       # it runs before the output gate (D9), so grounding is independent of the
       # guardrails opt-in.
       def output_validator
-        OutputValidator.new(ask_factory: ->(config) { ask_for(config) },
+        OutputValidator.new(ask_factory: ->(config) { @output_moderator ? ask_for(config) : nil },
                             grounding: GroundingValidator.new)
       end
 
@@ -156,8 +160,18 @@ module Insika
         # Executor's build_chat; assume_model_exists without a provider raises.
         lambda do |prompt|
           chat = llm.chat(model: model, provider: provider, assume_model_exists: !provider.nil?)
-          guard_timeout(chat).with_temperature(0).ask(prompt).content
+          without_reasoning(guard_timeout(chat)).with_temperature(0).ask(prompt).content
         end
+      end
+
+      # DeepSeek reasons by default: ~200-600 billed output tokens before a ~40-token
+      # JSON verdict, and seconds the input moderator adds before the reply. Off, the
+      # same verdicts came back on a replay of production messages.
+      def without_reasoning(chat)
+        return chat unless chat.respond_to?(:model) && chat.model.respond_to?(:provider) &&
+                           chat.model.provider.to_s == "deepseek"
+
+        chat.with_provider_options(thinking: { type: "disabled" })
       end
 
       # Read at call time: the provider keys on the shared config rotate under a

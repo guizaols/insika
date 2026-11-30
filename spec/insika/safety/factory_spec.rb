@@ -8,6 +8,20 @@ RSpec.describe Insika::Safety::Factory do
     Insika::TurnState.new(task: nil, profile: prof, turn: 1, message: "oi")
   end
 
+  describe "#output_validator" do
+    it "skips the model call when output_moderator is off, and makes it when on" do
+      st = state("moderator" => "deepseek/deepseek-flash")
+      st.response_content = "Seu pedido foi enviado."
+      off = described_class.new(output_moderator: false)
+      expect(off).not_to receive(:ask_for)
+      off.output_validator.call(st)
+
+      on = described_class.new
+      expect(on).to receive(:ask_for).and_return(->(_) { '{"flagged": false}' })
+      on.output_validator.call(st)
+    end
+  end
+
   describe "#content_filter_factory" do
     it "builds a fresh OutputFilter when the agent has output guardrails on" do
       f = described_class.new.content_filter_factory
@@ -126,6 +140,27 @@ RSpec.describe Insika::Safety::Factory do
     it "no moderator opt-in -> nil" do
       factory = described_class.new(settings_store: settings)
       expect(factory.send(:moderator_for, Insika::Safety::Config.from_hash({}))).to be_nil
+    end
+  end
+
+  describe "guard calls on DeepSeek" do
+    it "turn reasoning off in the request" do
+      require "ruby_llm"
+      RubyLLM.configure { |c| c.deepseek_api_key ||= "test" }
+      sent = nil
+      body = { "id" => "x", "model" => "deepseek-flash",
+               "choices" => [{ "index" => 0, "finish_reason" => "stop",
+                               "message" => { "role" => "assistant", "content" => '{"action":"allow"}' } }],
+               "usage" => { "prompt_tokens" => 10, "completion_tokens" => 5, "total_tokens" => 15 } }
+      stub_llm_http do |stub|
+        stub.post(%r{chat/completions\z}) do |env|
+          sent = JSON.parse(env.body)
+          [200, { "Content-Type" => "application/json" }, JSON.generate(body)]
+        end
+      end
+
+      described_class.new.send(:build_ask, "deepseek-flash", "deepseek").call("p")
+      expect(sent["thinking"]).to eq("type" => "disabled")
     end
   end
 end

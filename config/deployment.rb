@@ -165,7 +165,10 @@ module Deploy
     GUARDRAILS = Insika::Safety::Factory.new(
       settings_store: SETTINGS_STORE,
       llm: LLM_CONTEXT,
-      meter: ->(context) { Insika::Wiring::Graph.metered_llm(context, SPINE, "moderator", nil) }
+      meter: ->(context) { Insika::Wiring::Graph.metered_llm(context, SPINE, "moderator", nil) },
+      # Off unless INSIKA_OUTPUT_MODERATOR is on: its flags were mostly false
+      # positives nobody acted on, at ~90% of the moderator's model cost.
+      output_moderator: Insika::EnvSchema.truthy?(Insika::EnvSchema.read("INSIKA_OUTPUT_MODERATOR"))
     )
 
     # Production edge: rate-limit per chat + token ceiling per
