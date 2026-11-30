@@ -24,6 +24,13 @@ module Insika
     # (SettingsStore, #18). RubyLLM is required LAZILY (only when an ask is actually
     # built), mirroring the Executor's create_chat — the core loads without the gem.
     class Factory
+      # The guard models answer a short verdict. They used to inherit RubyLLM's
+      # global 300s timeout and 3 retries: one stuck moderator call held a turn's
+      # prep for 10 minutes while the caller had already given up at 200s.
+      # A slow guard now fails open in seconds.
+      REQUEST_TIMEOUT = 10
+      MAX_RETRIES = 1
+
       # `settings_store` (optional): source of the platform `utility_model` fallback.
       # nil = no fallback (moderator only when the agent pins its own model ref).
       # `llm` (optional): the graph's own RubyLLM context. nil = the
@@ -95,7 +102,7 @@ module Insika
         require "ruby_llm"
         llm = @llm || RubyLLM
         lambda do |message|
-          answer = llm.judge(message, model: model, provider: provider, assume_model_exists: true,
+          answer = guard_context(llm).judge(message, model: model, provider: provider, assume_model_exists: true,
                                       questions: JudgeModerator::QUESTION)["category"]
           { "category" => answer.choice.to_s, "confidence" => answer.confidence.to_f }
         end
@@ -144,9 +151,28 @@ module Insika
         # A bare ref ("deepseek-flash") resolves through the registry, like the
         # Executor's build_chat; assume_model_exists without a provider raises.
         lambda do |prompt|
-          llm.chat(model: model, provider: provider, assume_model_exists: !provider.nil?)
-             .with_temperature(0).ask(prompt).content
+          chat = llm.chat(model: model, provider: provider, assume_model_exists: !provider.nil?)
+          guard_timeout(chat).with_temperature(0).ask(prompt).content
         end
+      end
+
+      # Read at call time: the provider keys on the shared config rotate under a
+      # built ask (Studio key updates), so the copy is taken per call.
+      def guard_timeout(chat)
+        return chat unless chat.is_a?(RubyLLM::Chat)
+
+        chat.with_context(guard_context(chat.context || RubyLLM))
+      end
+
+      # A copy of `llm`'s config with the guard's short timeout. A test double
+      # with no config passes through untouched.
+      def guard_context(llm)
+        return llm unless llm.respond_to?(:config)
+
+        config = llm.config.dup
+        config.request_timeout = REQUEST_TIMEOUT
+        config.max_retries = MAX_RETRIES
+        RubyLLM::Context.new(config)
       end
     end
   end
