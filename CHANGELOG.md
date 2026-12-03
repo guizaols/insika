@@ -9,6 +9,9 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html) from 
 
 ### Added
 
+- `GET /v1/skills` lists the shared skill library (slug, name, description) and
+  `GET /v1/skills/:slug` returns one skill's complete `SKILL.md`. Read-only, behind
+  the gateway Bearer, shared scope only: an agent's own overrides are never listed.
 - After a tool times out or gets a 5xx, Insika does not call it again in the same
   turn. The model gets a short error telling it to ask the customer to wait, instead
   of queueing another search behind the same slow backend.

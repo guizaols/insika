@@ -25,6 +25,8 @@ two cannot drift (a spec pins the gate's version to the date below).
 | `POST /v1/outcomes` | record a business outcome (`conversion`, `escalation`, any label) |
 | `GET /v1/outcomes` | last outcome per agent + the per-day series |
 | `POST /v1/commands/...` | operator commands (`forget_customer`, `delete_tenant_data`, the follow-up mutations) |
+| `GET /v1/skills` | the shared skill library: `{ skills: [{ slug, name, description }] }`, sorted by slug |
+| `GET /v1/skills/:slug` | one shared skill's complete `SKILL.md` as `{ content }`; `404 { error: "not_found" }` when absent |
 | `GET /v1/vitals` | process health/uptime vitals |
 | `GET /v1/...` | the onboarding surface (`start.md`, `models.json`, `/docs/<name>.md`) |
 
