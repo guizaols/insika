@@ -218,6 +218,45 @@ RSpec.describe Insika::SkillCatalog do
       expect(catalog.find("pedido").body).to eq("editado no studio")
     end
 
+    describe "#content (the complete SKILL.md of a shared skill)" do
+      it "reads the seed file for a disk-only skill, frontmatter included" do
+        write_skill(@root, "tool-error-recovery", name: "tool-error-recovery", body: "seed")
+
+        content = described_class.new(@root, store: store).content("tool-error-recovery")
+
+        expect(content).to eq("---\nname: tool-error-recovery\ndescription: desc\n---\nseed\n")
+      end
+
+      it "reads the Store record when the Store wins over disk" do
+        write_skill(@root, "escalation-to-human", name: "escalation-to-human", body: "seed")
+        store.write("escalation-to-human", skill_md("escalation-to-human", "authored"))
+
+        content = described_class.new(@root, store: store).content("escalation-to-human")
+
+        expect(content).to eq(skill_md("escalation-to-human", "authored"))
+      end
+
+      it "falls back to the seed when the Store record does not parse (what the catalog serves)" do
+        write_skill(@root, "escalation-to-human", name: "escalation-to-human", body: "seed")
+        store.write("escalation-to-human", "no frontmatter")
+
+        content = described_class.new(@root, store: store).content("escalation-to-human")
+
+        expect(content).to include("seed")
+      end
+
+      it "ignores the agent scope and answers nil for an unknown or agent-private skill" do
+        store.write("escalation-to-human", skill_md("escalation-to-human", "shared"))
+        store.write("escalation-to-human", skill_md("escalation-to-human", "override"), agent: "a1")
+        store.write("private-one", skill_md("private-one", "mine"), agent: "a1")
+        catalog = described_class.new(@root, store: store)
+
+        expect(catalog.content("escalation-to-human")).to include("shared")
+        expect(catalog.content("private-one")).to be_nil
+        expect(catalog.content("nope")).to be_nil
+      end
+    end
+
     it "reload picks up a skill written to the Store after boot (hot, no restart)" do
       catalog = described_class.new(@root, store: store)
       expect(catalog.find("pedido")).to be_nil

@@ -16,14 +16,14 @@ RSpec.describe Insika::Server::App do
                 session_store: ServerStoreDouble.new(nil), task_store: ServerStoreDouble.new(nil),
                 config: {}, a2a: nil, provisioner: nil, workflow_registry: nil, onboarding: nil,
                 profiles: nil, logger: nil, token_store: nil, tool_registry: nil, mcp_store: nil,
-                settings_store: nil)
+                settings_store: nil, skill_catalog: nil)
     described_class.new(
       command_bus: bus, event_stream: event_stream,
       session_store: session_store, task_store: task_store,
       a2a: a2a, provisioner: provisioner, workflow_registry: workflow_registry,
       onboarding: onboarding, profiles: profiles, logger: logger,
       token_store: token_store, tool_registry: tool_registry, mcp_store: mcp_store,
-      settings_store: settings_store,
+      settings_store: settings_store, skill_catalog: skill_catalog,
       config: { sync_timeout: 0.05, gateway_token: TOKEN }.merge(config)
     )
   end
@@ -1200,6 +1200,125 @@ RSpec.describe Insika::Server::App do
   # routes over HTTP. GET is a direct store read (MASKED, never a Command,
   # constitutional rule); PUT/DELETE ride the `:upsert_mcp`/`:delete_mcp`
   # Commands already registered on the bus by every composition root.
+  # The shared skill library, read by an external console so an operator can pick
+  # skills for an agent. A catalog READ: the list is what the SkillCatalog serves
+  # (Store over the seed on disk), shared scope only, never a write.
+  describe "GET /v1/skills[/:slug] (shared skill library, read-only)" do
+    around do |example|
+      Dir.mktmpdir do |dir|
+        @root = dir
+        example.run
+      end
+    end
+
+    let(:config_store) { Insika::ConfigStore.new(store: Insika::Stores::Memory.new) }
+    let(:skill_store) { Insika::SkillStore.new(config_store: config_store) }
+    let(:catalog) { Insika::SkillCatalog.new(@root, store: skill_store) }
+    let(:app) { build_app(skill_catalog: catalog) }
+
+    def skill_md(name, description, body = "body") = "---\nname: #{name}\ndescription: #{description}\n---\n#{body}\n"
+
+    def seed(dir, content)
+      FileUtils.mkdir_p(File.join(@root, dir))
+      File.write(File.join(@root, dir, "SKILL.md"), content)
+    end
+
+    before do
+      seed("tool-error-recovery", skill_md("tool-error-recovery", "on disk only"))
+      seed("escalation-to-human", skill_md("escalation-to-human", "seed", "seed body"))
+      skill_store.write("escalation-to-human", skill_md("escalation-to-human", "authored", "authored body"))
+      # an agent override and an agent-private skill must never reach the library
+      skill_store.write("escalation-to-human", skill_md("escalation-to-human", "override"), agent: "agent-1")
+      skill_store.write("agent-only", skill_md("agent-only", "private"), agent: "agent-1")
+    end
+
+    it "lists the shared scope as the catalog serves it: disk + Store, Store wins, sorted by slug" do
+      status, _h, resp = call(app, "GET", "/v1/skills")
+
+      expect(status).to eq(200)
+      expect(json_body(resp)).to eq(
+        "skills" => [
+          { "slug" => "escalation-to-human", "name" => "escalation-to-human", "description" => "authored" },
+          { "slug" => "tool-error-recovery", "name" => "tool-error-recovery", "description" => "on disk only" }
+        ]
+      )
+    end
+
+    it "slug is the catalog key; name comes from the frontmatter" do
+      skill_store.write("recommendation-formatting", skill_md("Recommendation formatting", "d"))
+
+      _s, _h, resp = call(app, "GET", "/v1/skills")
+
+      entry = json_body(resp)["skills"].find { |s| s["slug"] == "recommendation-formatting" }
+      expect(entry).to eq("slug" => "recommendation-formatting", "name" => "Recommendation formatting",
+                          "description" => "d")
+    end
+
+    it "an empty library is an empty list" do
+      empty = Insika::SkillCatalog.new(File.join(@root, "none"))
+
+      _s, _h, resp = call(build_app(skill_catalog: empty), "GET", "/v1/skills")
+
+      expect(json_body(resp)).to eq("skills" => [])
+    end
+
+    it "GET /v1/skills/:slug returns the complete SKILL.md of the version the catalog serves" do
+      status, _h, resp = call(app, "GET", "/v1/skills/escalation-to-human")
+      expect(status).to eq(200)
+      expect(json_body(resp)).to eq("content" => skill_md("escalation-to-human", "authored", "authored body"))
+
+      status, _h, resp = call(app, "GET", "/v1/skills/tool-error-recovery")
+      expect(status).to eq(200)
+      expect(json_body(resp)).to eq("content" => skill_md("tool-error-recovery", "on disk only"))
+    end
+
+    it "404 {error: not_found} for a slug outside the shared scope (unknown, agent-private, a nested path)" do
+      ["/v1/skills/nope", "/v1/skills/agent-only", "/v1/skills/agent-1%2Fagent-only"].each do |path|
+        status, headers, resp = call(app, "GET", path)
+        expect([path, status, headers["content-type"], json_body(resp)])
+          .to eq([path, 404, "application/json", { "error" => "not_found" }])
+      end
+    end
+
+    it "a nested path is not a skill route (the slug is ONE segment)" do
+      expect(call(app, "GET", "/v1/skills/agent-1/agent-only").first).to eq(404)
+    end
+
+    it "without a valid gateway Bearer both routes answer 401" do
+      %w[/v1/skills /v1/skills/tool-error-recovery].each do |path|
+        expect(call(app, "GET", path, auth: nil).first).to eq(401)
+        expect(call(app, "GET", path, auth: "wrong").first).to eq(401)
+      end
+    end
+
+    it "is read-only: no command dispatched, no write, no explicit catalog reload" do
+      bus = ServerBusDouble.new
+      read_only = build_app(bus: bus, skill_catalog: catalog)
+      token = config_store.version_token
+      before_shared = skill_store.all
+      before_agent = skill_store.all(agent: "agent-1")
+      expect(catalog).not_to receive(:reload)
+
+      call(read_only, "GET", "/v1/skills")
+      call(read_only, "GET", "/v1/skills/escalation-to-human")
+      call(read_only, "GET", "/v1/skills/nope")
+
+      expect(bus.dispatched).to be_empty
+      expect(config_store.version_token).to eq(token)
+      expect(skill_store.all).to eq(before_shared)
+      expect(skill_store.all(agent: "agent-1")).to eq(before_agent)
+    end
+
+    it "only GET is routed" do
+      expect(call(app, "POST", "/v1/skills", body: "{}").first).to eq(404)
+      expect(call(app, "DELETE", "/v1/skills/tool-error-recovery").first).to eq(404)
+    end
+
+    it "skill_catalog not wired -> 404 (parity)" do
+      expect(call(build_app, "GET", "/v1/skills").first).to eq(404)
+    end
+  end
+
   describe "MCP config CRUD GET/PUT/DELETE /v1/mcp" do
     let(:mcp_store) { Insika::McpStore.new(config_store: Insika::ConfigStore.new(store: Insika::Stores::Memory.new)) }
 
