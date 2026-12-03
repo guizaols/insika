@@ -20,7 +20,11 @@ module Insika
     # loading a skill brings them along, so the half-recipe state cannot be assembled —
     # a reference table arriving without the procedure that reads it is worse than
     # nothing, because the model then never asks for the other half.
-    Skill = Data.define(:name, :description, :path, :body, :triggers, :companions)
+    #
+    # name = the catalog KEY (the Store position, or the frontmatter name on disk);
+    # title = the frontmatter `name:` as written, which a Store record may set apart
+    # from its key.
+    Skill = Data.define(:name, :description, :path, :body, :triggers, :companions, :title)
 
     # roots ordered by PRECEDENCE (highest first): workspace, managed,
     # bundled. Same name in more than one root: the first wins.
@@ -67,6 +71,18 @@ module Insika
     def find(name, agent: nil)
       reload if stale?
       agent_scope(agent)[name.to_s] || @skills[name.to_s]
+    end
+
+    # -> String | nil: the complete SKILL.md (frontmatter + body) of a SHARED skill,
+    # read from whichever source the catalog serves it from — the Store record when
+    # the Store won, the seed file otherwise. `Skill#body` drops the frontmatter, so
+    # a client that edits or re-imports the skill needs this one.
+    def content(name)
+      skill = find(name)
+      return nil unless skill
+      return @store.get(skill.name) if skill.path.start_with?("store:")
+
+      File.read(skill.path, encoding: "UTF-8")
     end
 
     # Reloads from disk + Store and SWAPS the index atomically: an
@@ -248,7 +264,8 @@ module Insika
         path: path,
         body: match[2].strip,
         triggers: parse_list(meta["triggers"]),
-        companions: parse_list(meta["companions"])
+        companions: parse_list(meta["companions"]),
+        title: meta["name"].to_s
       )
     end
 

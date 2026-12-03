@@ -58,7 +58,7 @@ module Insika
                      workflow_registry: nil, onboarding: nil, profiles: nil,
                      channels: nil, logger: nil, token_store: nil, outcome_store: nil,
                      executor: nil, db_path: nil, tool_registry: nil, mcp_store: nil,
-                     settings_store: nil, model_metrics_store: nil)
+                     settings_store: nil, model_metrics_store: nil, skill_catalog: nil)
         @command_bus = command_bus
         # READ for one gate: `POST /v1/conversations/:id/seed` answers only while
         # the platform setting `evals.seeding` is on. nil = no settings = seeding
@@ -121,6 +121,10 @@ module Insika
         # deployment that never wires an McpStore never exposes MCP config
         # over HTTP, same as one that skips provisioning).
         @mcp_store = mcp_store
+        # GET /v1/skills[/:slug] — the SHARED skill library, read-only (an external
+        # console lists it so an operator can pick skills for an agent). A catalog
+        # read, same footing as @profiles. nil = the routes 404 (parity).
+        @skill_catalog = skill_catalog
         # The read-only MCP SERVER (POST /mcp) — not to be confused with @mcp_store,
         # the MCP servers the agents call OUT to. Built from the two stores every
         # deployment has, so it needs no wiring of its own.
@@ -222,6 +226,10 @@ module Insika
           handle_upsert_mcp(req)
         in ["DELETE", ["v1", "mcp", name]] if @mcp_store
           handle_delete_mcp(req, name)
+        in ["GET", ["v1", "skills"]] if @skill_catalog
+          handle_list_skills
+        in ["GET", ["v1", "skills", slug]] if @skill_catalog
+          handle_read_skill(slug)
         in ["POST", ["v1", "mcp", name, "import"]]
           handle_import_mcp_tools(req, name)
         in ["POST", ["v1", "agents"]] if @provisioner
@@ -524,6 +532,26 @@ module Insika
       # TENANT_SURFACES entry), same footing as GET /v1/agents/:id.
       def handle_list_mcp
         json_response(200, { instances: @mcp_store.all })
+      end
+
+      # GET /v1/skills — the SHARED scope only, as the catalog serves it (Store over
+      # the seed on disk). Agent overrides are never listed: they belong to one agent,
+      # and this is the library every agent picks from. Sorted by slug so the list is
+      # stable whatever order the roots and the Store returned.
+      def handle_list_skills
+        skills = @skill_catalog.all.sort_by(&:name).map do |s|
+          { slug: s.name, name: s.title || s.name, description: s.description }
+        end
+        json_response(200, { skills: skills })
+      end
+
+      # GET /v1/skills/:slug — the complete SKILL.md (frontmatter + body). The slug is
+      # one route segment, so it can never address an agent-scoped record.
+      def handle_read_skill(slug)
+        content = @skill_catalog.content(slug)
+        return json_response(404, { error: "not_found" }) if content.nil?
+
+        json_response(200, { content: content })
       end
 
       # GET /v1/mcp/:name — one instance, MASKED. Missing -> 404.

@@ -81,6 +81,8 @@ module Insika
           model_metrics_store: @graph.model_metrics_store, # the MCP turn_metrics tool
           # GET/PUT/DELETE /v1/mcp[/:name] — the config surface.
           mcp_store: @rt.component(:mcp_store),
+          # GET /v1/skills[/:slug] — the shared skill library, read-only.
+          skill_catalog: @rt.component(:skill_catalog),
           # POST /v1/conversations/:id/seed answers only while `evals.seeding` is on.
           settings_store: @rt.component(:settings_store),
           # a 500's error_ref must be findable in the process log.
