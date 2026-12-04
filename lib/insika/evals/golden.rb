@@ -405,6 +405,10 @@ module Insika
       # turns: a non-empty array of { "user" => String }. Rejects anything else so a
       # typo (e.g. `users:`) surfaces at load time, not as an empty replay.
       #
+      # A turn may carry `turn_state: String` — sent as the request's `turn_state`, the
+      # caller's per-turn state the model sees and the history never keeps. It is what
+      # an A/B replay varies (e.g. the same turn with and without a customer memory).
+      #
       # A turn may also carry `tools_called: [names]` — the calls THAT turn must make.
       # The case-level `tools_called` reads the last turn only, and the bench found a
       # reply that said "adicionado ao carrinho" on turn one without ever calling
@@ -422,7 +426,15 @@ module Insika
             raise InvalidGolden, "#{source}: turns[#{i}].tools_called must be a list of tool names (case '#{id}')"
           end
 
-          tools.nil? ? { "user" => user } : { "user" => user, "tools_called" => tools.map(&:to_s) }
+          state = t["turn_state"]
+          unless state.nil? || state.is_a?(String)
+            raise InvalidGolden, "#{source}: turns[#{i}].turn_state must be a string (case '#{id}')"
+          end
+
+          out = { "user" => user }
+          out["tools_called"] = tools.map(&:to_s) unless tools.nil?
+          out["turn_state"] = state unless state.nil? || state.strip.empty?
+          out
         end
       end
 
