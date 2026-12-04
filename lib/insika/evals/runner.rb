@@ -107,8 +107,12 @@ module Insika
         timings = []
         spent = []
         cached = []
-        golden.user_turns.each do |message|
-          outcome = @transport.turn(agent: golden.agent, conv: conv, message: message)
+        golden.turns.each do |t|
+          message = t["user"]
+          # Only when the case sets it: a transport without `turn_state:` (graph, A2A)
+          # then fails loudly instead of silently replaying the "with" arm as "without".
+          extra = t["turn_state"] ? { turn_state: t["turn_state"] } : {}
+          outcome = @transport.turn(agent: golden.agent, conv: conv, message: message, **extra)
           timings << { ttfb: outcome.ttfb, total: outcome.total }
           spent << billed_tokens(outcome.usage)
           cached << cached_tokens(outcome.usage)

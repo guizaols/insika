@@ -174,13 +174,15 @@ module Insika
 
       def mono = Process.clock_gettime(Process::CLOCK_MONOTONIC)
 
-      def turn(agent:, conv:, message:)
+      def turn(agent:, conv:, message:, turn_state: nil)
         uri = URI.join("#{@base}/", "v1/responses")
         req = Net::HTTP::Post.new(uri)
         req["Authorization"] = "Bearer #{@token}"
         req["Content-Type"] = "application/json"
         req["Accept"] = "text/event-stream"
-        req.body = JSON.generate(model: "insika:#{agent}", user: conv, stream: true, input: message)
+        body = { model: "insika:#{agent}", user: conv, stream: true, input: message }
+        body[:turn_state] = turn_state if turn_state
+        req.body = JSON.generate(body)
 
         t0 = mono
         ttfb = nil

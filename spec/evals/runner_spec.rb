@@ -33,6 +33,24 @@ RSpec.describe Insika::Evals::Runner do
     Insika::Evals::TurnResult.new(output_text: "ok", tool_calls: tools, error: nil)
   end
 
+  it "hands each turn's turn_state to the transport, and nothing when the turn has none" do
+    seen = []
+    transport = Class.new do
+      define_method(:turn) do |agent:, conv:, message:, **extra|
+        seen << extra
+        Insika::Evals::TurnOutcome.new(result: Insika::Evals::TurnResult.new(output_text: "ok", tool_calls: [], error: nil),
+                                       ttfb: 1.0, total: 2.0, usage: nil)
+      end
+    end.new
+
+    described_class.new(transport: transport).run_case(
+      golden("turns" => [{ "user" => "oi", "turn_state" => "<memoria_cliente>calçado 37</memoria_cliente>" },
+                         { "user" => "e agora?" }])
+    )
+
+    expect(seen).to eq([{ turn_state: "<memoria_cliente>calçado 37</memoria_cliente>" }, {}])
+  end
+
   it "replays a single turn and evaluates it" do
     t = FakeTransport.new { ok_result([{ "name" => "shipping_quote" }]) }
     rc = described_class.new(transport: t).run_case(golden("expect" => { "tools_called" => ["shipping_quote"] }))

@@ -210,4 +210,14 @@ RSpec.describe Insika::Evals::GoldenLoader do
                             "turns" => [{ "user" => "oi", "tools_called" => "add_to_cart" }] })
     end.to raise_error(described_class::InvalidGolden, /tools_called must be a list/)
   end
+
+  it "keeps a turn's turn_state, drops a blank one and rejects a non-string" do
+    base = { "id" => "c", "agent" => "bia", "expect" => {} }
+    g = described_class.build(base.merge("turns" => [{ "user" => "oi", "turn_state" => "<memoria_cliente>x</memoria_cliente>" },
+                                                     { "user" => "e?", "turn_state" => "  " }]))
+    expect(g.turns).to eq([{ "user" => "oi", "turn_state" => "<memoria_cliente>x</memoria_cliente>" }, { "user" => "e?" }])
+    expect do
+      described_class.build(base.merge("turns" => [{ "user" => "oi", "turn_state" => { "a" => 1 } }]))
+    end.to raise_error(described_class::InvalidGolden, /turn_state must be a string/)
+  end
 end
