@@ -1129,6 +1129,15 @@ module Insika
         labels = Array(f.labels)
         (c[:labels] ||= []).concat(labels) unless labels.empty?
       end
+      # The caller's `turn_state` reaches the model as a `<turn_context>` message
+      # (ChatBuilder#add_turn_context), not as a fragment, so without this the
+      # Studio could not show that a turn carried it at all (a consumer that sends
+      # its customer memory there had no way to audit it). Count only, never content;
+      # outside `used`, since the budget never saw it.
+      if (caller_state = state.caller_state.to_s).strip != ""
+        categories["turn_state"] = { tokens: Insika::TokenEstimator.estimate(caller_state), fragments: 1,
+                                     pinned: 0, layer: :volatile }
+      end
       # the prefix chain over the SYSTEM-placement fragments in
       # canonical (identity-first) render order + the tool-schema serialization.
       # The reason is computed against the PREVIOUS trace entry (D3): the first

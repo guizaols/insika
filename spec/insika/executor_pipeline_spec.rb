@@ -23,9 +23,10 @@ RSpec.describe "Insika::Executor pipeline (stages 2-9)" do
     Insika::Executor.new(**defaults.merge(over))
   end
 
-  def make_task(session_id: "s1", message: "oi", history: nil)
+  def make_task(session_id: "s1", message: "oi", history: nil, turn_state: nil)
     payload = { agent: "sales", message: message }
     payload[:history] = history if history
+    payload[:turn_state] = turn_state if turn_state
     command = Insika::Command.build(:send_message, payload)
     task_store.create(command: command.to_h, session_id: session_id, id: "t")
   end
@@ -1014,6 +1015,33 @@ RSpec.describe "Insika::Executor pipeline (stages 2-9)" do
       expect(entry.dig("cache", "invalidation_reason")).to be_nil
       expect(entry["tools"]["count"]).to eq(1)
       expect(entry["tools"]["tokens"]).to be > 0
+    end
+
+    # The caller's turn_state is not a fragment; the trace still counts it so the
+    # Studio can show a turn carried it (count only, never the text).
+    it "records the caller's turn_state as its own category, outside the budget" do
+      session_store.create(id: "s1")
+      store = Insika::ContextTraceStore.new(store: backend)
+      executor = build_executor(context_builder: BreakdownContextBuilder.new, context_trace_store: store)
+
+      run_turn(executor, make_task(turn_state: "<memoria_cliente>\nTamanho: calçado 37\n</memoria_cliente>"))
+
+      entry = store.for_session("s1").first
+      expect(entry["categories"]["turn_state"]).to eq(
+        "tokens" => 14, "fragments" => 1, "pinned" => 0, "layer" => "volatile"
+      )
+      expect(entry["used"]).to eq(600)
+      expect(entry.to_s).not_to include("memoria_cliente")
+    end
+
+    it "records no turn_state category when the caller sent none" do
+      session_store.create(id: "s1")
+      store = Insika::ContextTraceStore.new(store: backend)
+      executor = build_executor(context_builder: BreakdownContextBuilder.new, context_trace_store: store)
+
+      run_turn(executor, make_task)
+
+      expect(store.for_session("s1").first["categories"]).not_to have_key("turn_state")
     end
 
     # Once bodies arrive by context instead of a load_skill call, the trace is the
