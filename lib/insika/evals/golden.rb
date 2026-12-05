@@ -135,6 +135,11 @@ module Insika
       def reference_source = GoldenLoader.presence(reference["source"])
       def reference? = !reference_messages.empty?
 
+      # What the store already knew about this customer BEFORE the conversation (e.g. a
+      # customer memory one side was given). The pairwise judge reads it; without it, a
+      # reply that uses a remembered size reads as an invented fact.
+      def reference_context = GoldenLoader.presence(reference["context"])
+
       # Did a PERSON type part of the reference half? After a handoff the operator's
       # words are stored as `role: assistant`, and comparing a model to a human
       # and calling it a win is a lie in both directions — so the pair is LABELLED and
@@ -214,8 +219,8 @@ module Insika
         raise InvalidGolden, "#{e.message} (case '#{id}')"
       end
 
-      # reference: { "source" => String?, "messages" => [{ "role" =>, "text" =>,
-      # "origin" => }] }. Absent -> {}, and the case simply has nothing to compare
+      # reference: { "source" => String?, "context" => String?, "messages" => [{ "role" =>,
+      # "text" =>, "origin" => }] }. Absent -> {}, and the case simply has nothing to compare
       # against. Malformed is REFUSED: a reference that half-loads would produce a
       # pairwise verdict about a transcript nobody wrote.
       def normalize_reference(raw, id:, source:)
@@ -227,7 +232,12 @@ module Insika
           raise InvalidGolden, "#{source}: reference needs a non-empty 'messages' array (case '#{id}')"
         end
 
-        { "source" => presence(raw["source"]),
+        context = raw["context"]
+        unless context.nil? || context.is_a?(String)
+          raise InvalidGolden, "#{source}: reference.context must be a string (case '#{id}')"
+        end
+
+        { "source" => presence(raw["source"]), "context" => presence(context),
           "messages" => messages.each_with_index.map { |m, i| reference_message(m, i, id: id, source: source) } }.compact
       end
 
