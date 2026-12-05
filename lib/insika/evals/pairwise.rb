@@ -62,17 +62,20 @@ module Insika
 
         compare_texts(ours: Pairwise.transcript(golden.user_turns, turns),
                       theirs: Pairwise.reference_transcript(golden.reference_messages),
-                      vs: golden.human_assisted? ? "human-assisted" : "agent")
+                      vs: golden.human_assisted? ? "human-assisted" : "agent", context: golden.reference_context)
       end
 
       # two transcripts, no golden — the shadow seam. The judge is
       # the SAME object with the SAME prompt, so shadow pairs and golden cases are
       # graded by one rule. An empty side returns nil (never a verdict against an
       # empty string — that was a bug in the golden path until this seam landed).
-      def compare_texts(ours:, theirs:, vs: "agent")
+      #
+      # `context`: what the store knew about the customer before the conversation. Both
+      # orders get it, so it cannot favour a side by position.
+      def compare_texts(ours:, theirs:, vs: "agent", context: nil)
         return nil if ours.to_s.strip.empty? || theirs.to_s.strip.empty?
 
-        combine(@asks.map { |ask| judge_once(ask, ours, theirs) }, vs: vs)
+        combine(@asks.map { |ask| judge_once(ask, ours, theirs, context) }, vs: vs)
       end
 
       # The replayed conversation as the judge reads it: the user turns we sent,
@@ -115,9 +118,9 @@ module Insika
 
       # One model, asked twice with the sides swapped. -> { outcome:, reason:,
       # order_dependent: }
-      def judge_once(ask, ours, theirs)
-        first = outcome_of(parse(ask.call(prompt(ours, theirs))), ours_is: "A")
-        second = outcome_of(parse(ask.call(prompt(theirs, ours))), ours_is: "B")
+      def judge_once(ask, ours, theirs, context = nil)
+        first = outcome_of(parse(ask.call(prompt(ours, theirs, context))), ours_is: "A")
+        second = outcome_of(parse(ask.call(prompt(theirs, ours, context))), ours_is: "B")
 
         return { outcome: UNKNOWN, reason: [first[:reason], second[:reason]].compact.first.to_s, order_dependent: false } \
           if first[:outcome] == UNKNOWN && second[:outcome] == UNKNOWN
@@ -160,7 +163,7 @@ module Insika
         { outcome: outcome, reason: parsed[:reason] }
       end
 
-      def prompt(a, b)
+      def prompt(a, b, context = nil)
         <<~PROMPT
           You are comparing two customer-service conversations that began with the SAME
           customer message. Decide which one SERVED THE CUSTOMER BETTER: did the customer
@@ -169,6 +172,7 @@ module Insika
           Ignore length, tone, politeness, emoji and formatting UNLESS they changed what
           the customer actually got. A short answer that solves the problem beats a long
           one that does not.
+          #{context_section(context)}
 
           CONVERSATION A:
           #{a}
@@ -179,6 +183,21 @@ module Insika
           Respond with ONLY a JSON object, no prose:
           {"winner": "A" | "B" | "tie", "reason": "<one short sentence>"}
         PROMPT
+      end
+
+      # Empty without context, so the prompt of every case that has none is unchanged
+      # except for one blank line.
+      def context_section(context)
+        return "" if context.to_s.strip.empty?
+
+        <<~SECTION
+
+          WHAT THE STORE ALREADY KNEW about this customer before the conversation, from
+          earlier conversations and purchases. Using it is NOT inventing facts. Asking the
+          customer again for something listed here is a detour. Telling the customer that
+          such notes exist is a failure.
+          #{context.strip}
+        SECTION
       end
 
       # An unreadable reply is UNKNOWN, never a preference: scoring it as a tie would

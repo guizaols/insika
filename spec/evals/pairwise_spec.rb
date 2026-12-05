@@ -181,8 +181,8 @@ RSpec.describe Insika::Evals::Pairwise do
   # an empty REFERENCE transcript is now refused instead of
   # judged against an empty string (a fix, called out so it is not discovered).
   it "returns nil for an empty reference transcript" do
-    empty = Struct.new(:reference?, :user_turns, :reference_messages, :human_assisted?)
-            .new(true, ["tem creatina?"], [{ "role" => "assistant", "text" => "  " }], false)
+    empty = Struct.new(:reference?, :user_turns, :reference_messages, :human_assisted?, :reference_context)
+            .new(true, ["tem creatina?"], [{ "role" => "assistant", "text" => "  " }], false, nil)
     ask, seen = scripted(json("A"), json("B"))
     expect(described_class.new(asks: [ask]).compare(golden: empty, turns: turns("temos!"))).to be_nil
     expect(seen).to be_empty
@@ -199,6 +199,37 @@ RSpec.describe Insika::Evals::Pairwise do
          { role: "user", text: "minha mãe" }]
       )
       expect(text).to eq("customer: oi, queria um presente\nassistant: pra quem é?\ncustomer: minha mãe")
+    end
+  end
+
+  describe "what the store already knew (reference.context)" do
+    def golden_with_context(context)
+      Insika::Evals::GoldenLoader.build(
+        { "id" => "c", "agent" => "bia", "turns" => [{ "user" => "tem mocassim preto?" }], "expect" => {},
+          "reference" => { "context" => context, "messages" => [{ "role" => "user", "text" => "tem mocassim preto?" },
+                                                                 { "role" => "assistant", "text" => "qual seu número?" }] } }
+      )
+    end
+
+    it "shows it to the judge in BOTH orders, so it favours no position" do
+      ask, seen = scripted(json("A"), json("B"))
+      described_class.new(asks: [ask]).compare(golden: golden_with_context("Tamanho: calçado 37"),
+                                               turns: turns("temos no 37"))
+
+      expect(seen.size).to eq(2)
+      expect(seen).to all(include("WHAT THE STORE ALREADY KNEW", "Tamanho: calçado 37"))
+    end
+
+    it "leaves the prompt without the section when the case has no context" do
+      ask, seen = scripted(json("A"), json("B"))
+      described_class.new(asks: [ask]).compare(golden: golden(reference), turns: turns("temos sim"))
+
+      expect(seen).to all(satisfy { |prompt| !prompt.include?("WHAT THE STORE ALREADY KNEW") })
+    end
+
+    it "refuses a context that is not a string" do
+      expect { golden_with_context(["Tamanho: 37"]) }
+        .to raise_error(Insika::Evals::GoldenLoader::InvalidGolden, /reference.context must be a string/)
     end
   end
 end
